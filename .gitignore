@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Raw logs and generated outputs stay off GitHub
+*.xrk
+summary*.csv
+events*.csv
