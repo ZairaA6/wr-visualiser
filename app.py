@@ -202,7 +202,7 @@ def channel_plot(s, names, t0, t1):
 st.title("Session checker")
 files = find_files()
 if not files:
-    st.info("Drag some .xrk files into the sidebar to get started.")
+    st.info("No sessions loaded. Add .xrk files on the left.")
     st.stop()
 
 with st.spinner(f"Checking {len(files)} sessions..."):
