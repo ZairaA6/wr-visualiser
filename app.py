@@ -22,6 +22,7 @@ from checks import run_checks, session_summary
 from loader import DISCRETE, load_session
 
 HERE = Path(__file__).parent
+DATA = HERE / "data"   # built-in test days, one folder each (only added by pushing to the repo)
 
 st.set_page_config(page_title="WR session checker", page_icon=str(HERE / "assets" / "wr_logo.png"),
                    layout="wide")
@@ -45,18 +46,20 @@ MAX_POINTS = 20_000   # per channel sent to the browser in the channel explorer
 # ---------------------------------------------------------------------------
 # Loading (cached, so clicking around doesn't reload files every time)
 
-# Limits keep memory in check when lots of people use the hosted app
-@st.cache_resource(show_spinner=False, max_entries=30, ttl=3600)
+# A big log takes ~70 MB once loaded but only ~0.5 s to load, so only keep a few
+# in memory (the free host has ~1 GB). Shared by everyone using the site.
+@st.cache_resource(show_spinner=False, max_entries=8, ttl=3600)
 def get_session(path, mtime):
     # mtime is only here so the cache refreshes if a file changes
     return load_session(path)
 
 
-@st.cache_data(show_spinner=False, max_entries=20, ttl=3600)
+# Check results are small, so keep them: each test day is only checked once per server
+@st.cache_data(show_spinner=False, max_entries=30)
 def check_folder(paths_and_mtimes):
     summaries, events = [], []
-    for path, mtime in paths_and_mtimes:
-        s = get_session(path, mtime)
+    for path, _ in paths_and_mtimes:
+        s = load_session(path)
         ev = run_checks(s)
         summaries.append(session_summary(s, ev))
         events += [e.__dict__ | {"path": path} for e in ev]
@@ -80,26 +83,54 @@ def upload_dir():
     return st.session_state.upload_dir
 
 
+def test_days():
+    """Built-in data: one folder per test day in data/, named 'YYYY-MM-DD Name'."""
+    if not DATA.is_dir():
+        return []
+    days = [d for d in DATA.iterdir() if d.is_dir() and any(d.glob("*.xrk"))]
+    return sorted(days, key=lambda d: d.name, reverse=True)   # newest first
+
+
+def day_label(name):
+    """'2026-11-26 Bicester 1' -> 'Bicester 1 · 26 Nov 2026'"""
+    date, _, rest = name.partition(" ")
+    try:
+        d = pd.Timestamp(date)
+    except ValueError:
+        return name
+    return f"{rest} · {d.day} {d:%b %Y}"
+
+
 def find_files():
-    """Sidebar: drag files in, or (only when running locally) type a folder path."""
-    st.sidebar.header("Data")
-    folder = None
-    if running_locally():
-        folder = st.sidebar.text_input("Folder with .xrk files", placeholder=r"C:\...\CampusTesting2")
+    """Sidebar: pick a test day, or add your own files (they show up as an extra option)."""
+    sources = {}
+    picker = st.sidebar.container()   # filled in last, but shown at the top
+
+    st.sidebar.header("Add your own")
     uploads = st.sidebar.file_uploader("Drag .xrk files here", type=["xrk"],
                                        accept_multiple_files=True)
-    files = []
     if uploads:
         tmp = upload_dir()
         for u in uploads:
-            p = tmp / u.name
-            p.write_bytes(u.getbuffer())
-            files.append(p)
-    elif folder and Path(folder).is_dir():
-        files = list(Path(folder).glob("*.xrk"))
-    elif folder:
-        st.sidebar.error("Folder not found")
-    return sorted(files, key=lambda p: p.stem.split("_a_")[-1])
+            (tmp / u.name).write_bytes(u.getbuffer())
+        sources["Your uploads"] = [tmp / u.name for u in uploads]
+    if running_locally():
+        folder = st.sidebar.text_input("...or a folder on this computer",
+                                       placeholder=r"C:\...\CampusTesting2")
+        if folder and Path(folder).is_dir():
+            sources["Your folder"] = list(Path(folder).glob("*.xrk"))
+        elif folder:
+            st.sidebar.error("Folder not found")
+
+    for d in test_days():
+        sources[day_label(d.name)] = list(d.glob("*.xrk"))
+
+    if not sources:
+        return "", []
+    # Your own files are listed first, so adding some switches to them straight away
+    choice = picker.radio("Test day", list(sources))
+    files = sorted(sources[choice], key=lambda p: p.stem.split("_a_")[-1])
+    return choice, files
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +231,9 @@ def channel_plot(s, names, t0, t1):
 # Page
 
 st.title("Session checker")
-files = find_files()
+day, files = find_files()
+if day:
+    st.subheader(day)
 if not files:
     st.info("No sessions loaded. Add .xrk files on the left.")
     st.stop()

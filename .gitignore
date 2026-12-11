@@ -4,5 +4,6 @@ __pycache__/
 venv/
 # Raw logs and generated outputs stay off GitHub
 *.xrk
+!data/**/*.xrk
 summary*.csv
 events*.csv
